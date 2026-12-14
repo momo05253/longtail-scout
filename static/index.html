@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LongTail Scout — Solana long-tail research agent</title>
+<style>
+  :root{--bg:#0b0f17;--card:#131a29;--line:#24304a;--text:#e8edf7;--muted:#93a2bd;--accent:#14f195;--accent2:#9945ff;--warn:#ffb454;--bad:#ff6b6b}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(900px 500px at 80% -10%,#2a1b52 0,var(--bg) 55%);color:var(--text)}
+  header{padding:28px 24px 8px;max-width:1180px;margin:auto}
+  h1{margin:0;font-size:30px} h1 .grad{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);max-width:760px;line-height:1.55}
+  .bar{max-width:1180px;margin:14px auto;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:14px;display:flex;gap:14px;flex-wrap:wrap;align-items:end}
+  label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+  select,input{background:#0d1322;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+  button{background:linear-gradient(90deg,var(--accent),#5eead4);border:0;border-radius:9px;padding:10px 18px;font-weight:700;cursor:pointer;color:#06281a}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  main{max-width:1180px;margin:auto;padding:6px 24px 40px}
+  #status{color:var(--muted);margin:10px 2px;font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h3{margin:0 0 2px;font-size:18px} .dex{color:var(--muted);font-size:12px}
+  .score{float:right;font-size:24px;font-weight:800;color:var(--accent)} .score small{font-size:11px;color:var(--muted);font-weight:400}
+  .nums{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:12px 0;font-size:13px}
+  .nums b{display:block;font-size:15px} .nums span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+  .pos{color:var(--accent)} .neg{color:var(--bad)}
+  .comp{font-size:12px;color:var(--muted);line-height:1.9}
+  .meter{height:6px;background:#0d1322;border-radius:3px;overflow:hidden;display:inline-block;width:110px;vertical-align:middle;margin:0 6px}
+  .meter i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent))}
+  details{margin-top:10px;font-size:13px} summary{cursor:pointer;color:var(--accent)}
+  details li{margin:4px 0;color:#c7d2e8}
+  .flag{color:var(--warn);font-size:13px;margin:5px 0}
+  .ok{color:var(--accent);font-size:13px}
+  a{color:var(--accent)} footer{max-width:1180px;margin:auto;padding:0 24px 34px;color:var(--muted);font-size:13px;line-height:1.6}
+  .badge{display:inline-block;padding:2px 9px;border-radius:20px;border:1px solid var(--warn);color:var(--warn);font-size:12px;margin-left:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔭 <span class="grad">LongTail Scout</span></h1>
+  <p class="sub">An autonomous research agent for the Solana long tail. It ingests CoinGecko
+  onchain pool data, filters out majors and illiquid noise, scores liquidity, volume trend,
+  turnover health, volatility and participation — and shows the evidence behind every pick.
+  No trading, no wallet, no hype: every number is traceable to the data.</p>
+</header>
+
+<div class="bar">
+  <label>Data source
+    <select id="mode">
+      <option value="sample">Sample (synthetic demo)</option>
+      <option value="live">Live — CoinGecko API (your key)</option>
+    </select></label>
+  <label>Min liquidity (USD)<input id="minliq" type="number" value="10000" step="5000"></label>
+  <label>Max FDV (USD)<input id="maxfdv" type="number" value="50000000" step="1000000"></label>
+  <label>Risk tolerance
+    <select id="risk">
+      <option value="99">Any flags</option>
+      <option value="2">≤ 2 risk flags</option>
+      <option value="0">No risk flags</option>
+    </select></label>
+  <button id="run">▶ Run agent</button>
+  <button id="export" class="ghost">⬇ Export memo (.md)</button>
+</div>
+
+<main>
+  <div id="status">Press “Run agent”.</div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<footer>
+  <p id="attrib">Sample mode: synthetic demo dataset, not real market data.</p>
+  <p>Research aid only — not financial advice. Scores describe market structure and data
+  quality, not future returns. Always verify on-chain before any decision.</p>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const money = n => n >= 1e6 ? "$" + (n/1e6).toFixed(2) + "M" : n >= 1e3 ? "$" + (n/1e3).toFixed(1) + "k" : "$" + n.toFixed(2);
+let lastMemo = "";
+
+async function run() {
+  $("status").textContent = "Agent running: ingest → filter → score → explain…";
+  const qs = new URLSearchParams({mode: $("mode").value, min_liquidity: $("minliq").value,
+    max_fdv: $("maxfdv").value, max_flags: $("risk").value, top: 10});
+  try {
+    const r = await fetch("/api/report?" + qs);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    lastMemo = d.memo_markdown;
+    $("status").innerHTML = `Mode: <b>${d.mode}</b> · scanned ${d.scanned} pools · ` +
+      `${d.kept} passed long-tail filters · ${d.pools.length} ranked` +
+      (d.live ? "" : '<span class="badge">synthetic demo data</span>');
+    $("attrib").textContent = d.live
+      ? "Data by CoinGecko API — Solana onchain trending + new pools."
+      : "Sample mode: synthetic demo dataset, not real market data. Switch to Live with your own CoinGecko API key for real data.";
+    $("grid").innerHTML = d.pools.map((p, i) => `
+      <article class="card">
+        <div class="score">${p.score}<small>/100</small></div>
+        <h3>#${i+1} ${p.symbol}</h3><div class="dex">${p.name} · ${p.dex} · Solana</div>
+        <div class="nums">
+          <div><span>Liquidity</span><b>${money(p.reserve_usd)}</b></div>
+          <div><span>24h volume</span><b>${money(p.volume_h24)}</b></div>
+          <div><span>FDV</span><b>${money(p.fdv_usd)}</b></div>
+          <div><span>24h change</span><b class="${p.change_h24>=0?'pos':'neg'}">${p.change_h24>=0?'+':''}${p.change_h24.toFixed(2)}%</b></div>
+        </div>
+        <div class="comp">${Object.entries(p.components).map(([k,v]) =>
+          `${k.replaceAll("_"," ")}<span class="meter"><i style="width:${v}%"></i></span>${v}`).join("<br>")}</div>
+        ${p.flags.length ? p.flags.map(f => `<div class="flag">⚠️ ${f}</div>`).join("")
+                          : '<div class="ok">✅ No risk flags triggered</div>'}
+        <details><summary>Evidence trail</summary><ul>
+          ${p.evidence.map(e => `<li>${e}</li>`).join("")}</ul>
+          ${p.geckoterminal_url ? `<p><a href="${p.geckoterminal_url}" target="_blank" rel="noopener">Pool on GeckoTerminal</a> ·
+          <a href="${p.solscan_url}" target="_blank" rel="noopener">Token on Solscan</a></p>` : ""}
+        </details>
+      </article>`).join("") || "<p>No pools passed the filters. Loosen them and run again.</p>";
+  } catch (e) {
+    $("status").innerHTML = "⚠️ " + e.message +
+      ' — live mode needs your own CoinGecko API key in <code>.env</code> (see README). Sample mode works offline.';
+    $("grid").innerHTML = "";
+  }
+}
+$("run").onclick = run;
+$("export").onclick = () => {
+  if (!lastMemo) return alert("Run the agent first.");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lastMemo], {type: "text/markdown"}));
+  a.download = "longtail-scout-memo.md"; a.click(); URL.revokeObjectURL(a.href);
+};
+run();
+</script>
+</body>
+</html>
